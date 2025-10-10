@@ -25,3 +25,4 @@ orjson>=3.9.0
 
 # Async support
 anyio>=4.0.0
+

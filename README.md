@@ -1,5 +1,10 @@
 # Sistema Multi-Agente UAV-UGV para Operaciones de Rescate
 
+[![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?style=flat-square&logo=github)](https://github.com/renzoBC20/MultiAgent-emergency-attendance-system)
+[![Python](https://img.shields.io/badge/Python-3.8+-green?style=flat-square&logo=python)](https://python.org)
+[![LangGraph](https://img.shields.io/badge/LangGraph-0.6+-orange?style=flat-square)](https://python.langchain.com/docs/langgraph)
+[![OpenAI](https://img.shields.io/badge/OpenAI-GPT--4o-purple?style=flat-square)](https://openai.com)
+
 Este proyecto implementa un sistema multi-agente utilizando LangGraph para operaciones de rescate coordinadas entre un UAV (vehículo aéreo no tripulado) y un UGV (vehículo terrestre no tripulado).
 
 ## 🚁 Componentes del Sistema
@@ -57,29 +62,41 @@ Practicas langgrahp/
 - Python 3.8+
 - OpenAI API Key
 
-### Pasos de Instalación
+### Instalación Automática (Recomendada)
 
 1. **Clonar el repositorio**:
    ```bash
-   git clone <url-del-repositorio>
-   cd Practicas-langgrahp
+   git clone https://github.com/renzoBC20/MultiAgent-emergency-attendance-system.git
+   cd MultiAgent-emergency-attendance-system
    ```
 
-2. **Crear entorno virtual**:
+2. **Ejecutar script de configuración**:
+   ```bash
+   python setup.py
+   ```
+
+3. **Configurar API Key**:
+   - Editar el archivo `.env` generado
+   - Reemplazar `your_openai_api_key_here` con tu API key real
+
+### Instalación Manual
+
+1. **Crear entorno virtual**:
    ```bash
    python -m venv venv
    source venv/bin/activate  # En Windows: venv\Scripts\activate
    ```
 
-3. **Instalar dependencias**:
+2. **Instalar dependencias**:
    ```bash
-   pip install langgraph langchain-openai opencv-python python-dotenv
+   pip install -r requirements.txt
    ```
 
-4. **Configurar variables de entorno**:
+3. **Configurar variables de entorno**:
    ```bash
-   # Crear archivo .env
-   echo "OPENAI_API_KEY=tu_api_key_aqui" > .env
+   # Copiar archivo de ejemplo
+   cp config.example .env
+   # Editar .env con tu API key
    ```
 
 ## 🎯 Uso del Sistema

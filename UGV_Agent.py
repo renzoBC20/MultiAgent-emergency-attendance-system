@@ -3,6 +3,7 @@ import json
 import time
 import socket
 import threading
+import math
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -21,6 +22,11 @@ class UGVState(dict):
     mission_status: str
     communication_log: list
     message_file: str  # Archivo del mensaje del UAV
+    # Nuevos campos para el controlador de movimiento
+    target_point: tuple  # Punto objetivo actual
+    route_index: int  # Índice del punto actual en la ruta
+    arrival_confirmed: bool  # Confirmación de llegada al punto
+    movement_speed: float  # Velocidad de movimiento (píxeles por comando)
 
 def messageReceiver(state: UGVState) -> UGVState:
     """Lee el mensaje del UAV desde el archivo uav_to_ugv_message.json"""
@@ -326,60 +332,158 @@ def missionPlanner(state: UGVState) -> UGVState:
     return state
 
 def missionExecutor(state: UGVState) -> UGVState:
-    """Ejecuta la misión terrestre"""
-    if state.get("mission_status") != "PLANNING_COMPLETE":
-        return state
+    """Coordina la ejecución de la misión enviando puntos objetivo al controlador"""
+    # Inicializar variables si es la primera vez
+    if state.get("mission_status") == "PLANNING_COMPLETE":
+        print("🚀 UGV: Iniciando ejecución de misión con controlador de movimiento...")
+        state["route_index"] = 0
+        state["arrival_confirmed"] = False
+        state["movement_speed"] = 2.0  # píxeles por comando
+        state["mission_status"] = "READY_FOR_POINT"
     
-    print("🚀 UGV: Ejecutando misión terrestre...")
+    # Solo procesar si estamos listos para enviar un punto
+    if state.get("mission_status") != "READY_FOR_POINT":
+        return state
     
     # Obtener información de la ruta
     mission_data = state["mission_data"]
     route = mission_data.get("route", {})
     route_points = route.get("points", [])
     
-    if route_points:
-        print(f"🗺️ UGV: Siguiendo ruta optimizada...")
+    if not route_points:
+        print("⚠️ UGV: No hay puntos en la ruta")
+        state["mission_status"] = "MISSION_COMPLETE"
+        return state
+    
+    route_index = state.get("route_index", 0)
+    
+    # Verificar si hemos completado todos los puntos
+    if route_index >= len(route_points):
+        print(f"✅ UGV: Todos los puntos de la ruta completados")
+        state["mission_status"] = "MISSION_COMPLETE"
+        return state
+    
+    # Enviar siguiente punto objetivo
+    point = route_points[route_index]
+    coords = point.get("coordenadas", {})
+    target_x = coords.get("x", 0)
+    target_y = coords.get("y", 0)
+    tipo = point.get("tipo", "desconocido")
+    victima_id = point.get("victima_id", "")
+    
+    state["target_point"] = (target_x, target_y)
+    state["mission_status"] = "MOVING"
+    state["arrival_confirmed"] = False
+    
+    print(f"🎯 UGV Executor: Enviando punto {route_index + 1}/{len(route_points)}")
+    print(f"   └─ Objetivo: ({target_x}, {target_y}) - {tipo}")
+    if victima_id:
+        print(f"   └─ Víctima ID: {victima_id}")
+    
+    return state
+
+
+def movementController(state: UGVState) -> UGVState:
+    """Controlador de movimiento que genera comandos (x,y) hacia el punto objetivo"""
+    if state.get("mission_status") != "MOVING":
+        return state
+    
+    current_pos = state.get("current_position", (10, 10))
+    target_point = state.get("target_point")
+    movement_speed = state.get("movement_speed", 2.0)
+    
+    if not target_point:
+        return state
+    
+    current_x, current_y = current_pos
+    target_x, target_y = target_point
+    
+    # Calcular distancia al objetivo
+    dx = target_x - current_x
+    dy = target_y - current_y
+    distance = math.sqrt(dx**2 + dy**2)
+    
+    # Verificar si hemos llegado al objetivo
+    if distance <= movement_speed:
+        # Llegamos al objetivo
+        state["current_position"] = target_point
+        state["arrival_confirmed"] = True
         
-        # Simular seguimiento de ruta
-        for point in route_points:
-            coords = point.get("coordenadas", {})
-            x = coords.get("x", 0)
-            y = coords.get("y", 0)
+        print(f"✅ UGV Controller: Llegada confirmada a ({target_x}, {target_y})")
+        print(f"   └─ Distancia recorrida desde inicio: {distance:.1f} px")
+        
+        # Ejecutar acción en el punto
+        route_index = state.get("route_index", 0)
+        mission_data = state["mission_data"]
+        route_points = mission_data.get("route", {}).get("points", [])
+        
+        if route_index < len(route_points):
+            point = route_points[route_index]
             tipo = point.get("tipo", "desconocido")
             victima_id = point.get("victima_id", "")
             
             if tipo == "victima" and victima_id:
-                print(f"🎯 UGV: Rescatando víctima {victima_id} en ({x}, {y})")
-                time.sleep(1)  # Simular tiempo de rescate
+                print(f"🚑 UGV: Ejecutando rescate de víctima {victima_id}...")
+                time.sleep(2)  # Simular tiempo de rescate
+                print(f"✅ UGV: Rescate completado")
+            elif tipo == "inicio":
+                print(f"🏁 UGV: Punto de inicio alcanzado")
             else:
-                print(f"📍 UGV: Pasando por punto ({x}, {y}) - {tipo}")
-                time.sleep(0.5)  # Simular tiempo de navegación
-    else:
-        # Fallback: rescatar víctimas directamente
-        victims = state["target_victims"]
-        for i, victim in enumerate(victims, 1):
-            coords = victim.get("coordenadas", {})
-            x = coords.get("x", 0)
-            y = coords.get("y", 0)
-            estado = victim.get("estado", "desconocido")
+                print(f"📍 UGV: Punto intermedio alcanzado")
             
-            print(f"🎯 UGV: Rescatando víctima {i} en ({x}, {y}) - Estado: {estado}")
-            time.sleep(1)  # Simular tiempo de rescate
-    
-    state["mission_status"] = "MISSION_COMPLETE"
-    print(f"✅ UGV: Misión completada")
+            time.sleep(0.5)  # Pausa entre puntos
+        
+        # Avanzar al siguiente punto
+        state["route_index"] = route_index + 1
+        state["mission_status"] = "READY_FOR_POINT"
+        state["target_point"] = None
+        
+    else:
+        # Calcular siguiente posición (movimiento en línea recta)
+        # Normalizar vector de dirección
+        direction_x = dx / distance
+        direction_y = dy / distance
+        
+        # Calcular nueva posición
+        new_x = current_x + direction_x * movement_speed
+        new_y = current_y + direction_y * movement_speed
+        
+        # Actualizar posición
+        state["current_position"] = (int(new_x), int(new_y))
+        
+        # Mostrar comando de movimiento
+        print(f"🚗 UGV Controller: Moviendo a ({int(new_x)}, {int(new_y)}) | Distancia restante: {distance:.1f} px")
+        
+        time.sleep(0.1)  # Pequeña pausa para visualizar el movimiento
     
     return state
 
-def should_continue(state: UGVState) -> str:
-    """Controla el flujo del UGV"""
-    if state.get("mission_status") == "MISSION_COMPLETE":
+def should_continue_executor(state: UGVState) -> str:
+    """Controla si el executor debe enviar más puntos o pasar al controlador"""
+    status = state.get("mission_status", "")
+    
+    if status == "MISSION_COMPLETE":
         return "end"
+    elif status == "MOVING":
+        return "move"
+    elif status == "READY_FOR_POINT":
+        return "execute"
     else:
-        return "continue"
+        return "execute"
+
+def should_continue_controller(state: UGVState) -> str:
+    """Controla si el controlador debe seguir moviéndose o volver al executor"""
+    status = state.get("mission_status", "")
+    
+    if status == "READY_FOR_POINT":
+        return "execute"
+    elif status == "MOVING":
+        return "move"
+    else:
+        return "execute"
 
 def main():
-    print("🚗 SISTEMA UGV - LECTURA DE MENSAJES SIMPLIFICADOS DEL UAV")
+    print("🚗 SISTEMA UGV - CON CONTROLADOR DE MOVIMIENTO INTEGRADO")
     print("=" * 60)
     
     # Estado inicial
@@ -391,24 +495,43 @@ def main():
         "obstacles_avoided": [],
         "mission_status": "WAITING",
         "communication_log": [],
-        "message_file": "uav_to_ugv_message.json"
+        "message_file": "uav_to_ugv_message.json",
+        # Campos del controlador
+        "target_point": None,
+        "route_index": 0,
+        "arrival_confirmed": False,
+        "movement_speed": 2.0
     }
     
-    # Crear grafo UGV
+    # Crear grafo UGV con controlador de movimiento
     ugv_workflow = StateGraph(UGVState)
     ugv_workflow.add_node("messageReceiver", messageReceiver)
     ugv_workflow.add_node("missionPlanner", missionPlanner)
     ugv_workflow.add_node("missionExecutor", missionExecutor)
+    ugv_workflow.add_node("movementController", movementController)
     
+    # Definir el flujo
     ugv_workflow.set_entry_point("messageReceiver")
     ugv_workflow.add_edge("messageReceiver", "missionPlanner")
     ugv_workflow.add_edge("missionPlanner", "missionExecutor")
+    
+    # Flujo entre executor y controlador
     ugv_workflow.add_conditional_edges(
         "missionExecutor",
-        should_continue,
+        should_continue_executor,
         {
-            "continue": "messageReceiver",
-            "end": END
+            "execute": "missionExecutor",  # Preparar siguiente punto
+            "move": "movementController",   # Pasar al controlador
+            "end": END                       # Misión completada
+        }
+    )
+    
+    ugv_workflow.add_conditional_edges(
+        "movementController",
+        should_continue_controller,
+        {
+            "move": "movementController",    # Seguir moviéndose
+            "execute": "missionExecutor"     # Punto alcanzado, volver al executor
         }
     )
     
@@ -416,9 +539,14 @@ def main():
     ugv_app = ugv_workflow.compile()
     
     try:
-        ugv_app.invoke(initial_state, config={"recursion_limit": 20})
+        print("🎯 Flujo de trabajo:")
+        print("   messageReceiver → missionPlanner → missionExecutor ⇄ movementController")
+        print("=" * 60)
+        ugv_app.invoke(initial_state, config={"recursion_limit": 10000})
     except Exception as e:
         print(f"❌ Error en UGV: {e}")
+        import traceback
+        traceback.print_exc()
     finally:
         print("🔚 UGV Agent terminado")
 
