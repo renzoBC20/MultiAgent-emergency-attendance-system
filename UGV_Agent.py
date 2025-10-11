@@ -27,6 +27,11 @@ class UGVState(dict):
     route_index: int  # Índice del punto actual en la ruta
     arrival_confirmed: bool  # Confirmación de llegada al punto
     movement_speed: float  # Velocidad de movimiento (píxeles por comando)
+    # Campos de atención de víctimas
+    current_victim_info: dict  # Información de la víctima actual
+    attention_in_progress: bool  # Indica si hay atención en curso
+    attention_complete: bool  # Indica si la atención fue completada
+    victims_rescued: list  # Lista de víctimas rescatadas
 
 def messageReceiver(state: UGVState) -> UGVState:
     """Lee el mensaje del UAV desde el archivo uav_to_ugv_message.json"""
@@ -412,7 +417,7 @@ def movementController(state: UGVState) -> UGVState:
         print(f"✅ UGV Controller: Llegada confirmada a ({target_x}, {target_y})")
         print(f"   └─ Distancia recorrida desde inicio: {distance:.1f} px")
         
-        # Ejecutar acción en el punto
+        # Obtener información del punto alcanzado
         route_index = state.get("route_index", 0)
         mission_data = state["mission_data"]
         route_points = mission_data.get("route", {}).get("points", [])
@@ -422,21 +427,36 @@ def movementController(state: UGVState) -> UGVState:
             tipo = point.get("tipo", "desconocido")
             victima_id = point.get("victima_id", "")
             
+            # Si es una víctima, activar protocolo de atención
             if tipo == "victima" and victima_id:
-                print(f"🚑 UGV: Ejecutando rescate de víctima {victima_id}...")
-                time.sleep(2)  # Simular tiempo de rescate
-                print(f"✅ UGV: Rescate completado")
-            elif tipo == "inicio":
-                print(f"🏁 UGV: Punto de inicio alcanzado")
+                coords = point.get("coordenadas", {})
+                state["current_victim_info"] = {
+                    "id": victima_id,
+                    "coordinates": coords,
+                    "tipo": tipo
+                }
+                state["mission_status"] = "VICTIM_ATTENTION"
+                state["attention_in_progress"] = True
+                state["attention_complete"] = False
+                print(f"🚑 UGV: Víctima detectada - Activando protocolo de atención")
             else:
-                print(f"📍 UGV: Punto intermedio alcanzado")
-            
-            time.sleep(0.5)  # Pausa entre puntos
-        
-        # Avanzar al siguiente punto
-        state["route_index"] = route_index + 1
-        state["mission_status"] = "READY_FOR_POINT"
-        state["target_point"] = None
+                # Para otros puntos, continuar directamente
+                if tipo == "inicio":
+                    print(f"🏁 UGV: Punto de inicio alcanzado")
+                else:
+                    print(f"📍 UGV: Punto intermedio alcanzado")
+                
+                time.sleep(0.5)  # Pausa breve
+                
+                # Avanzar al siguiente punto
+                state["route_index"] = route_index + 1
+                state["mission_status"] = "READY_FOR_POINT"
+                state["target_point"] = None
+        else:
+            # Sin más puntos
+            state["route_index"] = route_index + 1
+            state["mission_status"] = "READY_FOR_POINT"
+            state["target_point"] = None
         
     else:
         # Calcular siguiente posición (movimiento en línea recta)
@@ -458,6 +478,76 @@ def movementController(state: UGVState) -> UGVState:
     
     return state
 
+
+def victimAttention(state: UGVState) -> UGVState:
+    """Protocolo de atención de víctimas - Ejecuta procedimientos de rescate"""
+    if state.get("mission_status") != "VICTIM_ATTENTION":
+        return state
+    
+    victim_info = state.get("current_victim_info", {})
+    victim_id = victim_info.get("id", "unknown")
+    coordinates = victim_info.get("coordinates", {})
+    x = coordinates.get("x", 0)
+    y = coordinates.get("y", 0)
+    
+    print(f"🚑 UGV: Iniciando protocolo de atención para víctima {victim_id}")
+    print(f"   └─ Ubicación: ({x}, {y})")
+    print(f"   └─ Evaluando estado de la víctima...")
+    time.sleep(1)
+    
+    # Simulación del protocolo de atención
+    print(f"   └─ Fase 1: Evaluación inicial completada")
+    time.sleep(0.5)
+    
+    print(f"   └─ Fase 2: Estabilización en proceso...")
+    time.sleep(1)
+    
+    print(f"   └─ Fase 3: Preparación para evacuación...")
+    time.sleep(1)
+    
+    print(f"   └─ Fase 4: Víctima asegurada")
+    time.sleep(0.5)
+    
+    # Registrar víctima rescatada
+    victims_rescued = state.get("victims_rescued", [])
+    victims_rescued.append({
+        "id": victim_id,
+        "coordinates": coordinates,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "status": "RESCUED"
+    })
+    state["victims_rescued"] = victims_rescued
+    
+    # Actualizar log de comunicación
+    communication_log = state.get("communication_log", [])
+    communication_log.append({
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "type": "VICTIM_RESCUED",
+        "victim_id": victim_id,
+        "coordinates": coordinates,
+        "status": "SUCCESS"
+    })
+    state["communication_log"] = communication_log
+    
+    # Marcar atención como completada
+    state["attention_complete"] = True
+    state["attention_in_progress"] = False
+    
+    print(f"✅ UGV: Protocolo de atención completado para víctima {victim_id}")
+    print(f"   └─ Total de víctimas rescatadas: {len(victims_rescued)}")
+    print(f"   └─ Enviando confirmación para continuar ruta...")
+    
+    # Avanzar al siguiente punto
+    state["route_index"] = state.get("route_index", 0) + 1
+    state["mission_status"] = "READY_FOR_POINT"
+    state["target_point"] = None
+    state["current_victim_info"] = {}
+    
+    time.sleep(0.5)  # Pausa antes de continuar
+    
+    return state
+
+
 def should_continue_executor(state: UGVState) -> str:
     """Controla si el executor debe enviar más puntos o pasar al controlador"""
     status = state.get("mission_status", "")
@@ -472,10 +562,12 @@ def should_continue_executor(state: UGVState) -> str:
         return "execute"
 
 def should_continue_controller(state: UGVState) -> str:
-    """Controla si el controlador debe seguir moviéndose o volver al executor"""
+    """Controla si el controlador debe seguir moviéndose, atender víctima o volver al executor"""
     status = state.get("mission_status", "")
     
-    if status == "READY_FOR_POINT":
+    if status == "VICTIM_ATTENTION":
+        return "attention"
+    elif status == "READY_FOR_POINT":
         return "execute"
     elif status == "MOVING":
         return "move"
@@ -483,7 +575,7 @@ def should_continue_controller(state: UGVState) -> str:
         return "execute"
 
 def main():
-    print("🚗 SISTEMA UGV - CON CONTROLADOR DE MOVIMIENTO INTEGRADO")
+    print("🚗 SISTEMA UGV - CON CONTROLADOR DE MOVIMIENTO Y ATENCIÓN DE VÍCTIMAS")
     print("=" * 60)
     
     # Estado inicial
@@ -500,15 +592,21 @@ def main():
         "target_point": None,
         "route_index": 0,
         "arrival_confirmed": False,
-        "movement_speed": 2.0
+        "movement_speed": 2.0,
+        # Campos de atención de víctimas
+        "current_victim_info": {},
+        "attention_in_progress": False,
+        "attention_complete": False,
+        "victims_rescued": []
     }
     
-    # Crear grafo UGV con controlador de movimiento
+    # Crear grafo UGV con controlador de movimiento y atención de víctimas
     ugv_workflow = StateGraph(UGVState)
     ugv_workflow.add_node("messageReceiver", messageReceiver)
     ugv_workflow.add_node("missionPlanner", missionPlanner)
     ugv_workflow.add_node("missionExecutor", missionExecutor)
     ugv_workflow.add_node("movementController", movementController)
+    ugv_workflow.add_node("victimAttention", victimAttention)
     
     # Definir el flujo
     ugv_workflow.set_entry_point("messageReceiver")
@@ -526,14 +624,19 @@ def main():
         }
     )
     
+    # Flujo del controlador: seguir moviéndose, atender víctima o volver al executor
     ugv_workflow.add_conditional_edges(
         "movementController",
         should_continue_controller,
         {
             "move": "movementController",    # Seguir moviéndose
+            "attention": "victimAttention",  # Atender víctima detectada
             "execute": "missionExecutor"     # Punto alcanzado, volver al executor
         }
     )
+    
+    # Flujo de atención de víctimas: después de atender, volver al executor
+    ugv_workflow.add_edge("victimAttention", "missionExecutor")
     
     # Compilar y ejecutar UGV
     ugv_app = ugv_workflow.compile()
