@@ -34,7 +34,7 @@ class State(dict):
     patrol_complete: bool  # Indica si completó el patrullaje
     movement_speed: float  # Velocidad de movimiento (píxeles por comando)
 
-def patrolInitializer(state: State) -> State:
+def inicializadorPatrullaje(state: State) -> State:
     """Inicializa la ruta de patrullaje circular del UAV"""
     print("🛸 UAV: Inicializando sistema de patrullaje...")
     
@@ -98,7 +98,7 @@ def _generate_circular_patrol_route(width: int, height: int, start_pos: tuple) -
     
     return route
 
-def patrolController(state: State) -> State:
+def controladorPatrullaje(state: State) -> State:
     """Controlador de movimiento que ejecuta el patrullaje circular"""
     if state.get("patrol_complete", False):
         return state
@@ -147,7 +147,7 @@ def patrolController(state: State) -> State:
     
     return state
 
-def videoProcessor(state: State) -> State:
+def procesadorVideo(state: State) -> State:
     """Obtiene el siguiente frame del video"""
     cap = state["video_cap"]
     current_frame = state["current_frame"]
@@ -174,7 +174,7 @@ def videoProcessor(state: State) -> State:
     
     return state
 
-def victimsIdentification(state: State) -> State:
+def identificacionVictimas(state: State) -> State:
     """Analiza el frame para identificar víctimas específicamente"""
     frame_base64 = state["frame_base64"]
     current_frame = state["current_frame"]
@@ -280,7 +280,7 @@ def victimsIdentification(state: State) -> State:
     
     return state
 
-def obstaclesIdentification(state: State) -> State:
+def identificacionObstaculos(state: State) -> State:
     """Analiza el frame para identificar obstáculos específicamente"""
     frame_base64 = state["frame_base64"]
     current_frame = state["current_frame"]
@@ -384,7 +384,7 @@ def obstaclesIdentification(state: State) -> State:
     
     return state
 
-def routePlanning(state: State) -> State:
+def planificacionRuta(state: State) -> State:
     """Planifica UNA ruta óptima desde (10,10) que pase por TODAS las víctimas evitando obstáculos"""
     current_frame = state["current_frame"]
     
@@ -539,7 +539,7 @@ def routePlanning(state: State) -> State:
     
     return state
 
-def missionBriefing(state: State) -> State:
+def briefingMision(state: State) -> State:
     """Recopila toda la información y genera un mensaje de misión para el agente terrestre"""
     current_frame = state["current_frame"]
     
@@ -650,7 +650,7 @@ def missionBriefing(state: State) -> State:
     
     return state
 
-def messageLoader(state: State) -> State:
+def cargadorMensaje(state: State) -> State:
     """Carga el mensaje del mission briefing en el archivo uav_to_ugv_message.json"""
     current_frame = state["current_frame"]
     
@@ -846,6 +846,58 @@ def encode_frame_to_base64(frame, frame_number):
     
     return frame_base64
 
+def create_uav_graph():
+    """Crea y compila el grafo de trabajo del UAV"""
+    # Crear grafo
+    workflow = StateGraph(State)
+    
+    # Agregar nodos
+    workflow.add_node("inicializadorPatrullaje", inicializadorPatrullaje)
+    workflow.add_node("controladorPatrullaje", controladorPatrullaje)
+    workflow.add_node("procesadorVideo", procesadorVideo)
+    workflow.add_node("identificacionVictimas", identificacionVictimas)
+    workflow.add_node("identificacionObstaculos", identificacionObstaculos)
+    workflow.add_node("planificacionRuta", planificacionRuta)
+    workflow.add_node("briefingMision", briefingMision)
+    workflow.add_node("cargadorMensaje", cargadorMensaje)
+
+    # Definir flujo: patrullaje primero, luego procesamiento de frames
+    workflow.set_entry_point("inicializadorPatrullaje")
+    workflow.add_edge("inicializadorPatrullaje", "controladorPatrullaje")
+    
+    # Control de patrullaje: seguir patrullando o iniciar procesamiento
+    workflow.add_conditional_edges(
+        "controladorPatrullaje",
+        lambda state: "patrullaje" if not state.get("patrol_complete", False) else "procesar",
+        {
+            "patrullaje": "controladorPatrullaje",  # Seguir patrullando
+            "procesar": "procesadorVideo"            # Iniciar procesamiento de frames
+        }
+    )
+    
+    # Flujo de procesamiento de frames
+    workflow.add_edge("procesadorVideo", "identificacionVictimas")
+    workflow.add_edge("identificacionVictimas", "identificacionObstaculos")
+    workflow.add_edge("identificacionObstaculos", "planificacionRuta")
+    workflow.add_edge("planificacionRuta", "briefingMision")
+    workflow.add_edge("briefingMision", "cargadorMensaje")
+    
+    # Control de continuación: procesar más frames o finalizar
+    workflow.add_conditional_edges(
+        "cargadorMensaje",
+        should_continue,
+        {
+            "continue": "procesadorVideo",
+            "end": END
+        }
+    )
+    
+    # Compilar y retornar
+    return workflow.compile()
+
+# Variable global para el grafo compilado (para langgraph.json)
+g = create_uav_graph()
+
 def main():
     print("🛸 SISTEMA UAV CON PATRULLAJE CIRCULAR Y ANÁLISIS DE VIDEO")
     print("=" * 80)
@@ -896,52 +948,8 @@ def main():
         "movement_speed": 3.0
     }
     
-    # Crear grafo
-    workflow = StateGraph(State)
-    
-    # Agregar nodos
-    workflow.add_node("patrolInitializer", patrolInitializer)
-    workflow.add_node("patrolController", patrolController)
-    workflow.add_node("videoProcessor", videoProcessor)
-    workflow.add_node("victimsIdentification", victimsIdentification)
-    workflow.add_node("obstaclesIdentification", obstaclesIdentification)
-    workflow.add_node("routePlanning", routePlanning)
-    workflow.add_node("missionBriefing", missionBriefing)
-    workflow.add_node("messageLoader", messageLoader)
-
-    # Definir flujo: patrullaje primero, luego procesamiento de frames
-    workflow.set_entry_point("patrolInitializer")
-    workflow.add_edge("patrolInitializer", "patrolController")
-    
-    # Control de patrullaje: seguir patrullando o iniciar procesamiento
-    workflow.add_conditional_edges(
-        "patrolController",
-        lambda state: "patrol" if not state.get("patrol_complete", False) else "process",
-        {
-            "patrol": "patrolController",  # Seguir patrullando
-            "process": "videoProcessor"     # Iniciar procesamiento de frames
-        }
-    )
-    
-    # Flujo de procesamiento de frames
-    workflow.add_edge("videoProcessor", "victimsIdentification")
-    workflow.add_edge("victimsIdentification", "obstaclesIdentification")
-    workflow.add_edge("obstaclesIdentification", "routePlanning")
-    workflow.add_edge("routePlanning", "missionBriefing")
-    workflow.add_edge("missionBriefing", "messageLoader")
-    
-    # Control de continuación: procesar más frames o finalizar
-    workflow.add_conditional_edges(
-        "messageLoader",
-        should_continue,
-        {
-            "continue": "videoProcessor",
-            "end": END
-        }
-    )
-    
-    # Compilar y ejecutar
-    app = workflow.compile()
+    # Usar el grafo global compilado
+    app = g
     
     try:
         result = app.invoke(

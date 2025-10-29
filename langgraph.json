@@ -5,9 +5,8 @@
     "pydantic"
   ],
   "graphs": {
-    "g":"./ejemplo1.py:g",
-    "g2":"./ejemplo2.py:g",
-    "g3":"./ejemplo3.py:g"
+    "uav": "./UAV_agent.py:g",
+    "ugv": "./UGV_Agent.py:g"
   },
   "env": ".env"
 }

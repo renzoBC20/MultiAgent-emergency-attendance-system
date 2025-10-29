@@ -33,7 +33,7 @@ class UGVState(dict):
     attention_complete: bool  # Indica si la atención fue completada
     victims_rescued: list  # Lista de víctimas rescatadas
 
-def messageReceiver(state: UGVState) -> UGVState:
+def receptorMensaje(state: UGVState) -> UGVState:
     """Lee el mensaje del UAV desde el archivo uav_to_ugv_message.json"""
     print("📡 UGV: Leyendo mensaje del UAV...")
     
@@ -302,7 +302,7 @@ def _extract_route_point(line):
         print(f"⚠️ UGV: Error al extraer punto de ruta: {e}")
         return None
 
-def missionPlanner(state: UGVState) -> UGVState:
+def planificadorMision(state: UGVState) -> UGVState:
     """Planifica la ejecución de la misión terrestre"""
     if not state.get("mission_received", False):
         return state
@@ -336,7 +336,7 @@ def missionPlanner(state: UGVState) -> UGVState:
     
     return state
 
-def missionExecutor(state: UGVState) -> UGVState:
+def ejecutorMision(state: UGVState) -> UGVState:
     """Coordina la ejecución de la misión enviando puntos objetivo al controlador"""
     # Inicializar variables si es la primera vez
     if state.get("mission_status") == "PLANNING_COMPLETE":
@@ -388,7 +388,7 @@ def missionExecutor(state: UGVState) -> UGVState:
     return state
 
 
-def movementController(state: UGVState) -> UGVState:
+def controladorMovimiento(state: UGVState) -> UGVState:
     """Controlador de movimiento que genera comandos (x,y) hacia el punto objetivo"""
     if state.get("mission_status") != "MOVING":
         return state
@@ -479,7 +479,7 @@ def movementController(state: UGVState) -> UGVState:
     return state
 
 
-def victimAttention(state: UGVState) -> UGVState:
+def atencionVictimas(state: UGVState) -> UGVState:
     """Protocolo de atención de víctimas - Ejecuta procedimientos de rescate"""
     if state.get("mission_status") != "VICTIM_ATTENTION":
         return state
@@ -548,31 +548,77 @@ def victimAttention(state: UGVState) -> UGVState:
     return state
 
 
-def should_continue_executor(state: UGVState) -> str:
-    """Controla si el executor debe enviar más puntos o pasar al controlador"""
+def continuarEjecutor(state: UGVState) -> str:
+    """Controla si el ejecutor debe enviar más puntos o pasar al controlador"""
     status = state.get("mission_status", "")
     
     if status == "MISSION_COMPLETE":
-        return "end"
+        return "finalizar"
     elif status == "MOVING":
-        return "move"
+        return "mover"
     elif status == "READY_FOR_POINT":
-        return "execute"
+        return "ejecutar"
     else:
-        return "execute"
+        return "ejecutar"
 
-def should_continue_controller(state: UGVState) -> str:
-    """Controla si el controlador debe seguir moviéndose, atender víctima o volver al executor"""
+def continuarControlador(state: UGVState) -> str:
+    """Controla si el controlador debe seguir moviéndose, atender víctima o volver al ejecutor"""
     status = state.get("mission_status", "")
     
     if status == "VICTIM_ATTENTION":
-        return "attention"
+        return "atender"
     elif status == "READY_FOR_POINT":
-        return "execute"
+        return "ejecutar"
     elif status == "MOVING":
-        return "move"
+        return "mover"
     else:
-        return "execute"
+        return "ejecutar"
+
+def create_ugv_graph():
+    """Crea y compila el grafo de trabajo del UGV"""
+    # Crear grafo UGV con controlador de movimiento y atención de víctimas
+    ugv_workflow = StateGraph(UGVState)
+    ugv_workflow.add_node("receptorMensaje", receptorMensaje)
+    ugv_workflow.add_node("planificadorMision", planificadorMision)
+    ugv_workflow.add_node("ejecutorMision", ejecutorMision)
+    ugv_workflow.add_node("controladorMovimiento", controladorMovimiento)
+    ugv_workflow.add_node("atencionVictimas", atencionVictimas)
+    
+    # Definir el flujo
+    ugv_workflow.set_entry_point("receptorMensaje")
+    ugv_workflow.add_edge("receptorMensaje", "planificadorMision")
+    ugv_workflow.add_edge("planificadorMision", "ejecutorMision")
+    
+    # Flujo entre ejecutor y controlador
+    ugv_workflow.add_conditional_edges(
+        "ejecutorMision",
+        continuarEjecutor,
+        {
+            "ejecutar": "ejecutorMision",       # Preparar siguiente punto
+            "mover": "controladorMovimiento",   # Pasar al controlador
+            "finalizar": END                     # Misión completada
+        }
+    )
+    
+    # Flujo del controlador: seguir moviéndose, atender víctima o volver al ejecutor
+    ugv_workflow.add_conditional_edges(
+        "controladorMovimiento",
+        continuarControlador,
+        {
+            "mover": "controladorMovimiento",  # Seguir moviéndose
+            "atender": "atencionVictimas",      # Atender víctima detectada
+            "ejecutar": "ejecutorMision"        # Punto alcanzado, volver al ejecutor
+        }
+    )
+    
+    # Flujo de atención de víctimas: después de atender, volver al ejecutor
+    ugv_workflow.add_edge("atencionVictimas", "ejecutorMision")
+    
+    # Compilar y retornar
+    return ugv_workflow.compile()
+
+# Variable global para el grafo compilado (para langgraph.json)
+g = create_ugv_graph()
 
 def main():
     print("🚗 SISTEMA UGV - CON CONTROLADOR DE MOVIMIENTO Y ATENCIÓN DE VÍCTIMAS")
@@ -600,46 +646,8 @@ def main():
         "victims_rescued": []
     }
     
-    # Crear grafo UGV con controlador de movimiento y atención de víctimas
-    ugv_workflow = StateGraph(UGVState)
-    ugv_workflow.add_node("messageReceiver", messageReceiver)
-    ugv_workflow.add_node("missionPlanner", missionPlanner)
-    ugv_workflow.add_node("missionExecutor", missionExecutor)
-    ugv_workflow.add_node("movementController", movementController)
-    ugv_workflow.add_node("victimAttention", victimAttention)
-    
-    # Definir el flujo
-    ugv_workflow.set_entry_point("messageReceiver")
-    ugv_workflow.add_edge("messageReceiver", "missionPlanner")
-    ugv_workflow.add_edge("missionPlanner", "missionExecutor")
-    
-    # Flujo entre executor y controlador
-    ugv_workflow.add_conditional_edges(
-        "missionExecutor",
-        should_continue_executor,
-        {
-            "execute": "missionExecutor",  # Preparar siguiente punto
-            "move": "movementController",   # Pasar al controlador
-            "end": END                       # Misión completada
-        }
-    )
-    
-    # Flujo del controlador: seguir moviéndose, atender víctima o volver al executor
-    ugv_workflow.add_conditional_edges(
-        "movementController",
-        should_continue_controller,
-        {
-            "move": "movementController",    # Seguir moviéndose
-            "attention": "victimAttention",  # Atender víctima detectada
-            "execute": "missionExecutor"     # Punto alcanzado, volver al executor
-        }
-    )
-    
-    # Flujo de atención de víctimas: después de atender, volver al executor
-    ugv_workflow.add_edge("victimAttention", "missionExecutor")
-    
-    # Compilar y ejecutar UGV
-    ugv_app = ugv_workflow.compile()
+    # Usar el grafo global compilado
+    ugv_app = g
     
     try:
         print("🎯 Flujo de trabajo:")
